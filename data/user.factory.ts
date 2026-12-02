@@ -42,6 +42,9 @@ export function newCustomer(overrides: Partial<Customer> = {}): Customer {
     // Mixed case + digit + symbol + length >= 8, and random so the API's
     // "uncompromised password" check does not reject it.
     password: `Sis2!${id}Aa`,
+    // Street, city and state are placeholders for the registration form. Tests that
+    // need an address the checkout accepts get it from the existingCustomer fixture,
+    // which replaces them with the app's own postcode lookup result.
     address: {
       street: 'Invalidenstrasse',
       house_number: '117',

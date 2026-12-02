@@ -28,9 +28,9 @@ Some of this changed how the tests are written:
 
 All runs were on 2026-10-22 against the live site.
 
-**1. Full run.** It wasn't green every time. Out of 4 full runs, 2 were "8 passed" (the fastest took 7.5 s) and 2 were "7 passed, 1 failed". It was TC-3 (buying a product) both times. On its own TC-3 passed 3 times out of 3. I opened the trace of a failed run: after clicking Confirm, `POST /invoices` returned 422 with "The city does not belong to the selected country". The address was Berlin / DE / 10115, the same one that works in the other runs. The page doesn't show any error, the Confirm button just does nothing. So this is the server being flaky, not the test.
+**1. Full run.** It wasn't green every time. Out of 4 full runs, 2 were "8 passed" (the fastest took 7.5 s) and 2 were "7 passed, 1 failed". It was TC-3 (buying a product) both times. On its own TC-3 passed 3 times out of 3. I opened the trace of a failed run: after clicking Confirm, `POST /invoices` returned 422 with "The city does not belong to the selected country". The address was Berlin / DE / 10115, the same one that works in the other runs. The page doesn't show any error, the Confirm button just does nothing. At the time I concluded the server was flaky. That was wrong: it was a race caused by my test data, found and fixed later (section 6).
 
-**2. Flakiness.** I also ran it twice with `--workers=4`. The first time 6 tests failed while creating the test customer, because `POST /users/register` returned 500 "Something went wrong". A few minutes later the same run passed 8/8. So the shared server is unstable sometimes (a 500 on register, a 422 on invoices). The good part is that the test output shows exactly which request failed.
+**2. Flakiness.** I also ran it twice with `--workers=4`. The first time 6 tests failed while creating the test customer, because `POST /users/register` returned 500 "Something went wrong". A few minutes later the same run passed 8/8. So the shared server is unstable sometimes (a 500 on register). The 422 on invoices turned out to be my own test data, see section 6. The good part is that the test output shows exactly which request failed.
 
 **3. Buggy build (`npm run test:bugs`).** All 8 failed (screenshot 05), but not for a useful reason. 5 failed before the test even started, because the API on the buggy build expects a different format for registration (`address` as a string, plus `city` and `country`). The other 3 timed out on locators that are different there. So this run doesn't show that my assertions catch bugs. I decided not to adapt the project to the old API, and used check 4 instead.
 
@@ -55,7 +55,7 @@ I didn't change any test code. The only code change was the broken assertion in 
 
 Things I left as they are on purpose:
 
-- **TC-3.** It fails because the server sometimes rejects a valid address. If I added a retry or a workaround in the test, that problem would be hidden. In CI there are 2 retries anyway, and the trace shows the 422.
+- **TC-3.** ~~It fails because the server sometimes rejects a valid address.~~ Fixed later, see section 6: the address was not valid in this app, and the test only passed when the page's auto-fill corrected it in time.
 - **TC-5 alert check.** It should check the text. But with the bug on the site it would then fail every time. My plan is to check the text and mark the test with `test.fail()` and a link to BUG-01. Then the run stays green, but the bug isn't forgotten.
 - **`ProductPage.unitPrice`.** Not used, I'll delete it next time I clean up.
 - **`test:bugs`.** See check 3.
@@ -88,6 +88,25 @@ Things I still want to keep an eye on:
 - **Severity / priority:** minor / medium. The reset works, but the user doesn't get a message they can understand.
 - **Reproducible:** I saw it once. Since the wrong key is hard-coded in the template, it should happen every time.
 
-## Note: checkout sometimes rejects a valid address
+## 6. Fix: TC-3 was flaky because of my test data, not the server (2026-12-02)
 
-Sometimes `POST /invoices` returns 422 "The city does not belong to the selected country" for Berlin / DE / 10115, and the same address works in other runs. The page shows nothing, Confirm just doesn't respond. I saw it in 2 out of 4 full runs and couldn't reproduce it on purpose, so for now it's a note and not a full bug report.
+After the CI work, `main` went red: TC-3 failed all three attempts in run [43623757166](https://github.com/bekasyll/sis2-playwright/actions/runs/43623757166), and it was "flaky" (passed only on retry) in other runs too. Retries were hiding it, which is exactly what week 5 warns about. So I looked for the cause instead of adding more retries.
+
+**What I found** (with Claude Code, in the app's public source, `testsmith-io/practice-software-testing`, sprint 5):
+
+1. `POST /invoices` checks the address with `AddressMatchesCountry`: the city and state must equal what the app's postcode lookup returns for the country and postcode.
+2. The lookup is not a real address database. It is Faker, seeded with `crc32("de|10115")`, so it always gives the same answer, and for DE 10115 that answer is **Heidenheim an der Brenz, Rheinland-Pfalz**, not Berlin (`GET /postcode-lookup?country=DE&postcode=10115`).
+3. On the checkout address step, the form first fills in the customer's saved address (Berlin), which triggers the postcode lookup. When its response arrives, it overwrites street, city and state.
+4. My test also typed "Berlin" into city and state. Whichever wrote last won. If the lookup came back before the test typed, the form sent Berlin and got 422. If it came back after, the form sent Heidenheim and the order went through.
+
+So the address in my factory was invalid for this app, and the test only passed when the page's auto-fill corrected it in time.
+
+**Reproduced before fixing:** TC-3 alone, 10 times, no retries: **2 failed, 8 passed**, both failures were "invoice number not visible".
+
+**The fix** (`fixtures/pages.fixture.ts`, `api/toolshop.api.ts`): before registering the test customer, the fixture asks the API for the postcode's street, city and state (`api.postcodeLocality`) and uses them. Now the saved address, what the test types and what the auto-fill writes are all the same, so the order does not matter. Nothing is hard-coded: if the site changes its lookup, the test follows it.
+
+**After the fix:** TC-3 alone, 20 times, no retries: **20 passed**. Full suite, 3 runs, no retries: **8/8 each time**.
+
+**Not explained:** in the same red CI run, the first attempt failed differently: the quantity field on the product page never became editable within 60 s. The artefacts of that run had expired (14 days), so I could not see why. It happened once; if it comes back, the trace will be in the artefacts.
+
+**A real defect this uncovered**, for the record: when `POST /invoices` returns 422, the checkout page shows nothing, and Confirm just does not respond. A customer would have no idea why the order failed.

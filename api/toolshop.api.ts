@@ -1,5 +1,8 @@
 import { APIRequestContext, expect } from '@playwright/test';
-import { Customer } from '../data/user.factory';
+import { Address, Customer } from '../data/user.factory';
+
+/** The part of an address the app derives from country + postcode. */
+export type Locality = Pick<Address, 'street' | 'city' | 'state'>;
 
 /**
  * Thin client for the Toolshop REST API.
@@ -23,6 +26,19 @@ export class ToolshopApi {
   async loginStatus(email: string, password: string): Promise<number> {
     const response = await this.request.post(`${API_URL}/users/login`, { data: { email, password } });
     return response.status();
+  }
+
+  /**
+   * The street, city and state the app associates with a country + postcode.
+   * The checkout form auto-fills these from the same lookup, and POST /invoices
+   * rejects an address whose city or state differs from it (422, "The city does
+   * not belong to the selected country"). For DE 10115 the answer is not Berlin.
+   */
+  async postcodeLocality(country: string, postcode: string): Promise<Locality> {
+    const response = await this.request.get(`${API_URL}/postcode-lookup`, { params: { country, postcode } });
+    expect(response.status(), `postcode lookup ${country} ${postcode}: ${await response.text()}`).toBe(200);
+    const { street, city, state } = await response.json();
+    return { street, city, state };
   }
 
   /** Logs in and returns the bearer token the web app keeps in localStorage. */
