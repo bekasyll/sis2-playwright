@@ -43,9 +43,16 @@ export const test = base.extend<Fixtures>({
    *    to welcome02, and three wrong passwords lock it.
    *  - A test must create its own data (week 5: independent, deterministic).
    * Creating the account through the API takes ~1 s instead of a UI form.
+   *
+   * Street, city and state are taken from the app's own postcode lookup, so the
+   * saved address is one the checkout accepts. With the factory's "Berlin" the
+   * checkout form and its asynchronous postcode auto-fill raced: whichever wrote
+   * the city last decided whether POST /invoices returned 201 or 422 (TC-3 flake).
    */
   existingCustomer: async ({ api }, use) => {
-    const customer = newCustomer();
+    const draft = newCustomer();
+    const locality = await api.postcodeLocality(draft.address.country, draft.address.postal_code);
+    const customer = { ...draft, address: { ...draft.address, ...locality } };
     await api.registerCustomer(customer);
     await use(customer);
   },
